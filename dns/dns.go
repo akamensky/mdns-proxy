@@ -6,7 +6,6 @@ package dns
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -31,36 +30,6 @@ var (
 )
 
 type lookupFunc func(name string, wantIPv4, wantIPv6 bool) ([]netip.Addr, error)
-
-// Serve listens on listenAddr (UDP) and answers queries for names directly
-// under dnsSuffix by resolving them under localSuffix. It only returns on error.
-func Serve(listenAddr, dnsSuffix, localSuffix string) error {
-	conn, err := listen(listenAddr)
-	if err != nil {
-		return fmt.Errorf("failed to start DNS server: %w", err)
-	}
-	defer conn.close()
-
-	slog.Info(fmt.Sprintf("Answering DNS for *.%s on %s", dnsSuffix, listenAddr))
-
-	buf := make([]byte, maxPacketSize)
-	for {
-		n, client, local, err := conn.read(buf)
-		if err != nil {
-			return fmt.Errorf("failed to read DNS query: %w", err)
-		}
-		query := append([]byte(nil), buf[:n]...)
-		go func() {
-			resp, err := respond(query, dnsSuffix, localSuffix, lookupMDNS)
-			if err != nil {
-				return // not a DNS query, nothing to answer
-			}
-			if err := conn.write(resp, client, local); err != nil {
-				slog.Error("Failed to send DNS response", slog.String("error", err.Error()))
-			}
-		}()
-	}
-}
 
 func respond(query []byte, dnsSuffix, localSuffix string, lookup lookupFunc) ([]byte, error) {
 	var p dnsmessage.Parser

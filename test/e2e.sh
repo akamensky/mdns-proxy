@@ -35,6 +35,10 @@ dns_status() { dig +time=3 +tries=1 "@$IPV4" "$1" "${2:-A}" | sed -n 's/.*status
 get() { curl -s -m 5 --resolve "$1:80:$2" "http://$1/" | tr -d '\r' | sed -n "s/^$3: //p"; }
 status() { curl -s -m 5 -o /dev/null -w '%{http_code}' --resolve "$1:80:$2" "http://$1/"; }
 
+resolved_uses_port() { sudo ss -lunpH "sport = :53" | grep -q systemd-resolve && echo yes; }
+proxy_state() { docker inspect -f "{{.State.Status}} {{.State.ExitCode}}" mdns-proxy; }
+logged() { docker logs mdns-proxy 2>&1 | grep -c "$1"; }
+
 start_proxy() {
   docker rm -f mdns-proxy >/dev/null 2>&1 || true
   docker run -d --name mdns-proxy --network host -v /var/run/docker.sock:/var/run/docker.sock:ro "$IMAGE" "$@" >/dev/null
@@ -52,7 +56,7 @@ sudo systemctl restart avahi-daemon
 sudo ip -6 addr add fd00::5/64 dev "$IFACE" nodad
 
 start_app one 9001
-start_proxy -dnsSuffix=home.example.com "-dnsListenAddr=$IPV4:53"
+start_proxy -dnsSuffix=home.example.com
 
 echo "=== mDNS"
 check "IPv4 address" "$IPV4" mdns4 one.local
@@ -66,6 +70,8 @@ check "forwarded host" "one.local" get one.local "[fd00::5]" X-Forwarded-Host
 check "unknown name" "404" status nope.local "[fd00::5]"
 
 echo "=== DNS"
+check "systemd-resolved is using port 53" "yes" resolved_uses_port
+check "asked over IPv6" "$IPV4" dns one.home.example.com A fd00::5
 check "IPv4 address" "$IPV4" dns one.home.example.com A
 check "IPv6 address" "fd00::5" dns one.home.example.com AAAA
 check "all addresses" "$(echo "$IPV4 fd00::5" | tr " " "\n" | sort | paste -sd " ")" dns one.home.example.com ANY
@@ -91,6 +97,7 @@ check "IPv4 address stays" "$IPV4" mdns4 one.local
 sudo ip -6 addr add fd00::6/64 dev "$IFACE" nodad
 check "new IPv6 address is published" "fd00::6" mdns6 one.local
 check "new IPv6 address is proxied" "200" status one.local "[fd00::6]"
+check "new IPv6 address answers DNS" "$IPV4" dns one.home.example.com A fd00::6
 
 echo "=== Listening on IPv4 only"
 start_proxy -listenAddr=0.0.0.0:80 -dnsSuffix=home.example.com "-dnsListenAddr=$IPV4:53"
@@ -101,8 +108,8 @@ check "IPv4 address in DNS" "$IPV4" dns one.home.example.com A
 check "name still exists for IPv6 queries" "NOERROR" dns_status one.home.example.com AAAA
 check "no IPv6 address in DNS" "" dns one.home.example.com AAAA
 
-echo "=== DNS on all addresses"
-# Not on port 53, as systemd-resolved may be using it. The second IPv6 address
+echo "=== DNS on one socket for all addresses"
+# Not on port 53, as systemd-resolved is using it. The second IPv6 address
 # makes sure that answers come from the address which was asked.
 sudo ip -6 addr add fd00::7/64 dev "$IFACE" nodad
 start_proxy -dnsSuffix=home.example.com -dnsListenAddr=:5300
@@ -111,5 +118,18 @@ check "over IPv4 loopback" "$IPV4" dns one.home.example.com A 127.0.0.1 5300
 check "over IPv6" "$IPV4" dns one.home.example.com A fd00::6 5300
 check "over the second IPv6 address" "$IPV4" dns one.home.example.com A fd00::7 5300
 check "both IPv6 addresses" "fd00::6 fd00::7" dns one.home.example.com AAAA fd00::6 5300
+
+echo "=== DNS on chosen addresses"
+start_proxy -dnsSuffix=home.example.com "-dnsListenAddr=$IPV4:5300" "-dnsListenAddr=[fd00::6]:5300" -dnsListenAddr=127.0.0.53:53
+check "first address" "$IPV4" dns one.home.example.com A "$IPV4" 5300
+check "second address" "$IPV4" dns one.home.example.com A fd00::6 5300
+check "address in use is logged once" "1" logged "127.0.0.53:53: bind: address already in use"
+sleep 11 # two more attempts
+check "address in use is still logged once" "1" logged "127.0.0.53:53: bind: address already in use"
+check "keeps running" "running 0" proxy_state
+
+echo "=== DNS without any usable address"
+start_proxy -dnsSuffix=home.example.com -dnsListenAddr=127.0.0.53:53
+check "fails to start" "exited 1" proxy_state
 
 exit "$FAILED"

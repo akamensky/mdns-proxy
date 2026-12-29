@@ -61,8 +61,8 @@ $ ./mdns-proxy -h
         Specify the local suffix used for mDNS network (default "local")
   -dnsSuffix string
         Also serve names under this regular DNS domain, e.g. home.example.com (disabled if empty)
-  -dnsListenAddr string
-        Specify the address for DNS server to listen on, IPv4 and IPv6 if no host is given, only used with dnsSuffix (default ":53")
+  -dnsListenAddr address
+        Specify the address for DNS server to listen on, only used with dnsSuffix. Can be repeated (default port 53 on each address of the host except loopback)
 ```
 
 ### Access without mDNS (e.g. over VPN)
@@ -70,12 +70,13 @@ $ ./mdns-proxy -h
 mDNS does not leave the local network. With `-dnsSuffix` set, the service also runs a small DNS server which answers `servicename.home.example.com` with the addresses of `servicename.local`, and the proxy accepts both names:
 
 ```yaml
-    command: ["-dnsSuffix=home.example.com", "-dnsListenAddr=10.0.0.10:53"]
+    command: ["-dnsSuffix=home.example.com"]
 ```
 
 - Forward the domain to this server from the main DNS server (router)
 - Names are looked up over mDNS, so services on other hosts of the same network are found too. Each host has to run with the same `-dnsSuffix` for its proxy to accept these names
-- Use the LAN address of the host in `-dnsListenAddr` if port 53 is already taken on another address, for example by `systemd-resolved`
+- By default it listens on each address of the host except loopback, so it can run next to `systemd-resolved`. To choose the addresses, repeat `-dnsListenAddr`, e.g. `-dnsListenAddr=10.0.0.10:53 -dnsListenAddr=[fd00::10]:53`
+- Addresses which cannot be used are logged and tried again every 5 seconds. It only fails to start if none can be used
 - Queries are accepted over IPv4 and IPv6 (UDP only). A, AAAA and ANY queries return the matching addresses
 
 ## License
