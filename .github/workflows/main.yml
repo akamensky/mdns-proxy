@@ -1,0 +1,53 @@
+name: Main
+
+on:
+  push:
+    branches: [main]
+
+# If several changes land at once, only the newest needs an image
+concurrency:
+  group: main-image
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}:main
+  VERSIONS: /users/${{ github.repository_owner }}/packages/container/${{ github.event.repository.name }}/versions
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Log into registry
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # Without provenance the image is a single version in the registry
+      - name: Build Docker image
+        run: docker build --provenance=false --label "org.opencontainers.image.revision=${{ github.sha }}" -t "$IMAGE" .
+
+      - name: Find the previous image
+        id: previous
+        run: |
+          id="$(gh api --paginate "$VERSIONS" --jq '.[] | select(.metadata.container.tags == ["main"]) | .id')"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Push Docker image
+        run: docker push "$IMAGE"
+
+      # Only this one version is deleted, and only if it has lost its tag. Other
+      # untagged versions must stay, as release images may consist of them.
+      - name: Delete the previous image
+        if: steps.previous.outputs.id != ''
+        env:
+          ID: ${{ steps.previous.outputs.id }}
+        run: |
+          tags="$(gh api "$VERSIONS/$ID" --jq '.metadata.container.tags | length')"
+          if [ "$tags" = 0 ]; then
+            gh api -X DELETE "$VERSIONS/$ID"
+          fi
