@@ -2,37 +2,46 @@ package dns
 
 import (
 	"errors"
+	"fmt"
+	"net/netip"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestRespond(t *testing.T) {
-	lookup := func(name string) ([4]byte, error) {
+	lookup := func(name string, _, _ bool) ([]netip.Addr, error) {
 		switch name {
 		case "app.local":
-			return [4]byte{10, 0, 0, 5}, nil
+			return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("2001:db8::5")}, nil
+		case "v4.local":
+			return []netip.Addr{netip.MustParseAddr("10.0.0.6")}, nil
 		case "broken.local":
-			return [4]byte{}, errors.New("network is unreachable")
+			return nil, errors.New("network is unreachable")
 		}
-		return [4]byte{}, errNotFound
+		return nil, errNotFound
 	}
 
 	tests := []struct {
 		name    string
 		qtype   dnsmessage.Type
 		rcode   dnsmessage.RCode
-		answers int
+		answers string
 	}{
-		{"app.home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, 1},
-		{"App.Home.Example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, 1},
-		{"app.home.example.com.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, 0},
-		{"home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, 0},
-		{"missing.home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeNameError, 0},
-		{"a.app.home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeNameError, 0},
-		{"broken.home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, 0},
-		{"app.example.com.", dnsmessage.TypeA, dnsmessage.RCodeRefused, 0},
-		{"apphome.example.com.", dnsmessage.TypeA, dnsmessage.RCodeRefused, 0},
+		{"app.home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, "[TypeA]"},
+		{"App.Home.Example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, "[TypeA]"},
+		{"app.home.example.com.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, "[TypeAAAA]"},
+		{"app.home.example.com.", dnsmessage.TypeALL, dnsmessage.RCodeSuccess, "[TypeA TypeAAAA]"},
+		{"app.home.example.com.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, "[]"},
+		{"v4.home.example.com.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, "[]"},
+		{"v4.home.example.com.", dnsmessage.TypeALL, dnsmessage.RCodeSuccess, "[TypeA]"},
+		{"missing.home.example.com.", dnsmessage.TypeAAAA, dnsmessage.RCodeNameError, "[]"},
+		{"home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, "[]"},
+		{"missing.home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeNameError, "[]"},
+		{"a.app.home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeNameError, "[]"},
+		{"broken.home.example.com.", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, "[]"},
+		{"app.example.com.", dnsmessage.TypeA, dnsmessage.RCodeRefused, "[]"},
+		{"apphome.example.com.", dnsmessage.TypeA, dnsmessage.RCodeRefused, "[]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name+tt.qtype.String(), func(t *testing.T) {
@@ -52,8 +61,12 @@ func TestRespond(t *testing.T) {
 			if resp.ID != 42 || !resp.Response || resp.Questions[0] != q {
 				t.Errorf("response does not match the query: %+v", resp)
 			}
-			if resp.RCode != tt.rcode || len(resp.Answers) != tt.answers {
-				t.Errorf("got %v with %d answers, want %v with %d", resp.RCode, len(resp.Answers), tt.rcode, tt.answers)
+			types := []dnsmessage.Type{}
+			for _, rr := range resp.Answers {
+				types = append(types, rr.Header.Type)
+			}
+			if got := fmt.Sprint(types); resp.RCode != tt.rcode || got != tt.answers {
+				t.Errorf("got %v with %s, want %v with %s", resp.RCode, got, tt.rcode, tt.answers)
 			}
 		})
 	}
