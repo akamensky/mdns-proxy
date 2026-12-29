@@ -207,6 +207,14 @@ func refresh() error {
 		}
 
 		if !slices.Equal(before, current.addrs()) {
+			// Announcing only replaces addresses of the same type, so lost ones
+			// have to be withdrawn in case none of that type is left
+			lost := slices.DeleteFunc(before, func(a netip.Addr) bool { return slices.Contains(current.addrs(), a) })
+			if len(lost) > 0 {
+				for _, name := range names {
+					multicast(current, goodbye(name, lost))
+				}
+			}
 			announce(names, &ifc.Index)
 		}
 	}
