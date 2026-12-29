@@ -13,6 +13,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # The Dockerfile also runs the tests
+      # The Docker build runs the tests too, but usually without IPv6
+      - name: Run tests
+        run: go test -v -race ./...
+
       - name: Build Docker image
         run: docker build .

@@ -120,10 +120,9 @@ func respond(query []byte, dnsSuffix, localSuffix string, lookup lookupFunc) ([]
 	return msg.Pack()
 }
 
-// lookupMDNS asks for the IPv4 address of name over mDNS. It uses its own socket
-// instead of the mDNS server's connection: that one gets restarted whenever
-// services change, and it queries every interface, so it may return an address
-// of a Docker bridge. Here the query only goes out via the default route.
+// lookupMDNS asks for the IPv4 address of name over mDNS. The query only goes
+// out via the default route, as asking on every interface could return an
+// address of a Docker bridge.
 func lookupMDNS(name string) ([4]byte, error) {
 	var none [4]byte
 

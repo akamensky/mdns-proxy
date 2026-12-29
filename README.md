@@ -9,7 +9,7 @@ It currently has some limitations:
 
 - Since mDNS is a multicast, if it is running in the container then it should be using the host network (any other solution is overcomplicating it IMO).
 - Since it discovers applications on Docker, it needs docker Unix socket accessible to it, so it needs to be either mounted in container, or be running as root as a user who is a member of docker group.
-- For a quick solution it uses `github.com/pion/mdns/v2`, which _currently_ does not allow adding/removing published names without restarting the server, this means that every time new name added (or one removed) the mDNS server will be restarted, which may cause brief interruptions (contributions to change this are welcome)
+- Names are published with IPv6 addresses only if `-listenAddr` accepts IPv6 connections, which the default does not. Use `-listenAddr=:80` for both IPv4 and IPv6
 
 ## Install
 
