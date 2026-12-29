@@ -1,7 +1,10 @@
 package dns
 
 import (
+	"errors"
 	"net"
+	"net/netip"
+	"slices"
 	"testing"
 )
 
@@ -39,7 +42,32 @@ func TestServeFailsWithoutAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	if err := Serve([]string{taken.LocalAddr().String()}, "home.example.com", "local"); err == nil {
+	if err := Serve([]string{taken.LocalAddr().String()}, "home.example.com", "local", nil); err == nil {
 		t.Error("expected an error")
+	}
+}
+
+func TestHostAddrsExcluded(t *testing.T) {
+	s := &server{excluded: func() ([]netip.Prefix, error) { return nil, nil }}
+	all, err := s.hostAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) == 0 {
+		t.Skip("no usable address")
+	}
+	first := netip.MustParseAddrPort(all[0]).Addr()
+
+	s.excluded = func() ([]netip.Prefix, error) {
+		return []netip.Prefix{netip.PrefixFrom(first, first.BitLen())}, nil
+	}
+	if got, _ := s.hostAddrs(); !slices.Equal(got, all[1:]) {
+		t.Errorf("got %v, want %v", got, all[1:])
+	}
+
+	// The last known subnets stay excluded if listing them fails
+	s.excluded = func() ([]netip.Prefix, error) { return nil, errors.New("failed") }
+	if got, _ := s.hostAddrs(); !slices.Equal(got, all[1:]) {
+		t.Errorf("after an error: got %v, want %v", got, all[1:])
 	}
 }

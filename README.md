@@ -62,7 +62,7 @@ $ ./mdns-proxy -h
   -dnsSuffix string
         Also serve names under this regular DNS domain, e.g. home.example.com (disabled if empty)
   -dnsListenAddr address
-        Specify the address for DNS server to listen on, only used with dnsSuffix. Can be repeated (default port 53 on each address of the host except loopback)
+        Specify the address for DNS server to listen on, only used with dnsSuffix. Can be repeated (default port 53 on each address of the host except loopback and Docker networks)
 ```
 
 ### Access without mDNS (e.g. over VPN)
@@ -75,7 +75,7 @@ mDNS does not leave the local network. With `-dnsSuffix` set, the service also r
 
 - Forward the domain to this server from the main DNS server (router)
 - Names are looked up over mDNS, so services on other hosts of the same network are found too. Each host has to run with the same `-dnsSuffix` for its proxy to accept these names
-- By default it listens on each address of the host except loopback, so it can run next to `systemd-resolved`. To choose the addresses, repeat `-dnsListenAddr`, e.g. `-dnsListenAddr=10.0.0.10:53 -dnsListenAddr=[fd00::10]:53`
+- By default it listens on each address of the host except loopback and those of Docker bridge networks, so it can run next to `systemd-resolved`. To choose the addresses, repeat `-dnsListenAddr`, e.g. `-dnsListenAddr=10.0.0.10:53 -dnsListenAddr=[fd00::10]:53`
 - Addresses which cannot be used are logged and tried again every 5 seconds. It only fails to start if none can be used
 - Queries are accepted over IPv4 and IPv6 (UDP only). A, AAAA and ANY queries return the matching addresses
 
