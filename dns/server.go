@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -19,25 +20,28 @@ type server struct {
 	listenAddrs []string // all addresses of the host if empty
 	dnsSuffix   string
 	localSuffix string
+	excluded    func() ([]netip.Prefix, error)
 
 	lock      sync.Mutex
 	listeners map[string]*conn  // by listen address
 	failed    map[string]string // last error by listen address, to log it only once
+	subnets   []netip.Prefix    // last result of excluded
 }
 
 // Serve answers queries for names directly under dnsSuffix by resolving them
 // under localSuffix. It listens on each of listenAddrs or, if there are none, on
-// each address of the host except loopback. Unlike a single socket for all
-// addresses, this works when another DNS server uses some of them, which is what
-// systemd-resolved does on loopback.
+// each address of the host except loopback and those in the excluded subnets.
+// Unlike a single socket for all addresses, this works when another DNS server
+// uses some of them, which is what systemd-resolved does on loopback.
 //
 // Addresses which cannot be used are logged and tried again later. Serve only
 // returns if none of them can be used at start.
-func Serve(listenAddrs []string, dnsSuffix, localSuffix string) error {
+func Serve(listenAddrs []string, dnsSuffix, localSuffix string, excluded func() ([]netip.Prefix, error)) error {
 	s := &server{
 		listenAddrs: listenAddrs,
 		dnsSuffix:   dnsSuffix,
 		localSuffix: localSuffix,
+		excluded:    excluded,
 		listeners:   make(map[string]*conn),
 		failed:      make(map[string]string),
 	}
@@ -60,7 +64,7 @@ func (s *server) refresh() error {
 	wanted := s.listenAddrs
 	if len(wanted) == 0 {
 		var err error
-		if wanted, err = hostAddrs(); err != nil {
+		if wanted, err = s.hostAddrs(); err != nil {
 			slog.Error("Failed to list network addresses", slog.String("error", err.Error()))
 			return err
 		}
@@ -133,19 +137,30 @@ func (s *server) serve(addr string, c *conn) {
 }
 
 // hostAddrs returns the listen addresses for all addresses of the host, except
-// loopback and link-local IPv6 ones
-func hostAddrs() ([]string, error) {
+// loopback, link-local IPv6 and excluded ones
+func (s *server) hostAddrs() ([]string, error) {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return nil, err
 	}
+	if subnets, err := s.excluded(); err == nil {
+		s.subnets = subnets
+	} else {
+		slog.Error("Failed to list subnets to exclude from DNS, using the last known ones", slog.String("error", err.Error()))
+	}
+
 	var result []string
 	for _, a := range addrs {
-		ipNet, ok := a.(*net.IPNet)
-		if !ok || ipNet.IP.IsLoopback() || (ipNet.IP.To4() == nil && ipNet.IP.IsLinkLocalUnicast()) {
+		prefix, err := netip.ParsePrefix(a.String())
+		if err != nil {
 			continue
 		}
-		result = append(result, net.JoinHostPort(ipNet.IP.String(), defaultPort))
+		ip := prefix.Addr()
+		if ip.IsLoopback() || (ip.Is6() && ip.IsLinkLocalUnicast()) ||
+			slices.ContainsFunc(s.subnets, func(p netip.Prefix) bool { return p.Contains(ip) }) {
+			continue
+		}
+		result = append(result, net.JoinHostPort(ip.String(), defaultPort))
 	}
 	return result, nil
 }

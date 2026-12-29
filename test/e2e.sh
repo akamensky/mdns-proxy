@@ -35,7 +35,10 @@ dns_status() { dig +time=3 +tries=1 "@$IPV4" "$1" "${2:-A}" | sed -n 's/.*status
 get() { curl -s -m 5 --resolve "$1:80:$2" "http://$1/" | tr -d '\r' | sed -n "s/^$3: //p"; }
 status() { curl -s -m 5 -o /dev/null -w '%{http_code}' --resolve "$1:80:$2" "http://$1/"; }
 
+docker_address() { ip -4 -o addr show | awk '{sub("/.*", "", $4); print $4}' | grep -xF "$(docker network inspect -f "{{(index .IPAM.Config 0).Gateway}}" "$1")"; }
 resolved_uses_port() { sudo ss -lunpH "sport = :53" | grep -q systemd-resolve && echo yes; }
+# listens ADDRESS: whether port 53 is open on it
+listens() { sudo ss -lunH "sport = :53" | awk '{print $4}' | grep -qxF "$1:53" && echo yes || echo no; }
 proxy_state() { docker inspect -f "{{.State.Status}} {{.State.ExitCode}}" mdns-proxy; }
 logged() { docker logs mdns-proxy 2>&1 | grep -c "$1"; }
 
@@ -72,6 +75,12 @@ check "unknown name" "404" status nope.local "[fd00::5]"
 echo "=== DNS"
 check "systemd-resolved is using port 53" "yes" resolved_uses_port
 check "asked over IPv6" "$IPV4" dns one.home.example.com A fd00::5
+check "listens on the main address" "yes" listens "$IPV4"
+check "default Docker network exists" "172.17.0.1" docker_address bridge
+check "does not listen on it" "no" listens 172.17.0.1
+docker network create test-network >/dev/null
+sleep 11 # two checks for new addresses
+check "does not listen on a new Docker network" "no" listens "$(docker_address test-network)"
 check "IPv4 address" "$IPV4" dns one.home.example.com A
 check "IPv6 address" "fd00::5" dns one.home.example.com AAAA
 check "all addresses" "$(echo "$IPV4 fd00::5" | tr " " "\n" | sort | paste -sd " ")" dns one.home.example.com ANY
