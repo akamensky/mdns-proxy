@@ -3,10 +3,12 @@ package main
 import (
 	"log/slog"
 	"mdns-proxy/config"
+	"mdns-proxy/dns"
 	"mdns-proxy/docker"
 	"mdns-proxy/mdns"
 	"mdns-proxy/proxy"
 	"mdns-proxy/service"
+	"os"
 	"sort"
 	"time"
 )
@@ -14,6 +16,14 @@ import (
 var currentServices []service.Service
 
 func main() {
+	if config.DNSSuffix != "" {
+		go func() {
+			err := dns.Serve(config.DNSListenAddr, config.DNSSuffix, config.LocalSuffix)
+			slog.Error(err.Error())
+			os.Exit(1)
+		}()
+	}
+
 	do()
 	t := time.NewTicker(5 * time.Second)
 	for range t.C {
@@ -45,6 +55,9 @@ func do() {
 		name := svc.Name() + "." + config.LocalSuffix
 		newNames = append(newNames, name)
 		newProxyRules[name] = svc.Address()
+		if config.DNSSuffix != "" {
+			newProxyRules[svc.Name()+"."+config.DNSSuffix] = svc.Address()
+		}
 	}
 
 	// Set new names in mDNS server
