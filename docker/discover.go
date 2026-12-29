@@ -3,12 +3,14 @@ package docker
 import (
 	"context"
 	"fmt"
+	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	"log/slog"
 	"mdns-proxy/service"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -44,6 +46,13 @@ func Discover() ([]service.Service, error) {
 		return nil, err
 	}
 
+	return services(containers), nil
+}
+
+// services picks the services to publish from the containers, based on their
+// labels. If several containers use the same service name, only the first one
+// is kept.
+func services(containers []types.Container) []service.Service {
 	var result []service.Service
 
 	for _, c := range containers {
@@ -74,11 +83,11 @@ func Discover() ([]service.Service, error) {
 		}
 
 		// Check for duplicate service names in the resulting list
-		for _, existing := range result {
-			if existing.Name() == s.name {
-				slog.Error(fmt.Sprintf("Duplicate service name detected: %s", s.name))
-				continue
-			}
+		if slices.ContainsFunc(result, func(existing service.Service) bool {
+			return existing.Name() == s.name
+		}) {
+			slog.Error(fmt.Sprintf("Duplicate service name detected: %s", s.name))
+			continue
 		}
 
 		if val, ok := c.Labels["mdns-proxy.address"]; !ok {
@@ -94,5 +103,5 @@ func Discover() ([]service.Service, error) {
 		result = append(result, s)
 	}
 
-	return result, nil
+	return result
 }
