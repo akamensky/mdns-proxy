@@ -4,7 +4,6 @@ go 1.23
 
 require (
 	github.com/docker/docker v27.4.1+incompatible
-	github.com/pion/mdns/v2 v2.0.7
 	golang.org/x/net v0.33.0
 )
 
@@ -23,7 +22,6 @@ require (
 	github.com/morikuni/aec v1.0.0 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.0 // indirect
-	github.com/pion/logging v0.2.2 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	go.opentelemetry.io/auto/sdk v1.1.0 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.58.0 // indirect

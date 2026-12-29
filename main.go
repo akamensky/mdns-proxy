@@ -8,6 +8,8 @@ import (
 	"mdns-proxy/mdns"
 	"mdns-proxy/proxy"
 	"mdns-proxy/service"
+	"net"
+	"net/netip"
 	"os"
 	"sort"
 	"time"
@@ -16,6 +18,11 @@ import (
 var currentServices []service.Service
 
 func main() {
+	if err := mdns.Start(acceptsIPv6(config.ListenAddr)); err != nil {
+		slog.Error(err.Error())
+		os.Exit(1)
+	}
+
 	if config.DNSSuffix != "" {
 		go func() {
 			err := dns.Serve(config.DNSListenAddr, config.DNSSuffix, config.LocalSuffix)
@@ -61,16 +68,25 @@ func do() {
 	}
 
 	// Set new names in mDNS server
-	err = mdns.Set(newNames)
-	if err != nil {
-		slog.Error(err.Error())
-		return
-	}
+	mdns.Set(newNames)
 
 	// Setup proxy rules
 	if err := proxy.SetRules(newProxyRules); err != nil {
 		slog.Error(err.Error())
 	}
+}
+
+// acceptsIPv6 tells if a server listening on addr can be reached over IPv6
+func acceptsIPv6(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Is6()
 }
 
 func serviceSlicesEqual(a, b []service.Service) bool {

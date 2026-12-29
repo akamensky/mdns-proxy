@@ -9,7 +9,7 @@ It currently has some limitations:
 
 - Since mDNS is a multicast, if it is running in the container then it should be using the host network (any other solution is overcomplicating it IMO).
 - Since it discovers applications on Docker, it needs docker Unix socket accessible to it, so it needs to be either mounted in container, or be running as root as a user who is a member of docker group.
-- For a quick solution it uses `github.com/pion/mdns/v2`, which _currently_ does not allow adding/removing published names without restarting the server, this means that every time new name added (or one removed) the mDNS server will be restarted, which may cause brief interruptions (contributions to change this are welcome)
+- Names are published with all IPv4 and IPv6 addresses of the host, except link-local IPv6 ones. IPv6 addresses are usually public, so make sure that the router blocks incoming IPv6 connections, or use `-listenAddr=0.0.0.0:80` to only use IPv4
 
 ## Install
 
@@ -56,7 +56,7 @@ For each application that you want to be accessible on local network via mDNS ad
 ```
 $ ./mdns-proxy -h
   -listenAddr string
-        Specify the address to listen on (default "0.0.0.0:80")
+        Specify the address to listen on, IPv4 and IPv6 if no host is given (default ":80")
   -localSuffix string
         Specify the local suffix used for mDNS network (default "local")
   -dnsSuffix string

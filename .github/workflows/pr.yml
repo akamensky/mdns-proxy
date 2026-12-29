@@ -11,8 +11,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      # The Dockerfile also runs the tests
+      - name: Run unit tests
+        run: go test -v -race ./...
+
       - name: Build Docker image
-        run: docker build .
+        run: docker build -t mdns-proxy:test .
+
+      - name: Install test tools
+        run: sudo apt-get update && sudo apt-get install -y avahi-daemon avahi-utils dnsutils
+
+      - name: Run end-to-end tests
+        run: test/e2e.sh mdns-proxy:test

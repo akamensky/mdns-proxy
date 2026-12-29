@@ -9,12 +9,12 @@ import (
 	"log"
 	"log/slog"
 	"mdns-proxy/config"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 )
 
@@ -37,7 +37,9 @@ func init() {
 
 				r.Header.Set("X-Forwarded-Host", r.Host)
 				r.Header.Set("X-Forwarded-Proto", "http")
-				r.Header.Set("X-Real-IP", strings.SplitN(r.RemoteAddr, ":", 2)[0])
+				if ip, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+					r.Header.Set("X-Real-IP", ip)
+				}
 
 				proxy.ServeHTTP(w, r)
 			})
