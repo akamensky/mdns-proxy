@@ -157,7 +157,8 @@ func (m *Manager) obtain(ctx context.Context) (*tls.Certificate, error) {
 			return nil, fmt.Errorf("prove control of the domain: %w", err)
 		}
 	}
-	if order, err = client.WaitOrder(ctx, order.URI); err != nil {
+	orderURL := order.URI // missing in later responses of some authorities
+	if order, err = client.WaitOrder(ctx, orderURL); err != nil {
 		return nil, fmt.Errorf("wait for order: %w", err)
 	}
 
@@ -170,6 +171,13 @@ func (m *Manager) obtain(ctx context.Context) (*tls.Certificate, error) {
 		return nil, err
 	}
 	chain, _, err := client.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
+	if err != nil {
+		// This fails if the certificate is not issued at once and the response
+		// does not repeat the URL of the order, so look at the order itself
+		if o, waitErr := client.WaitOrder(ctx, orderURL); waitErr == nil && o.Status == acme.StatusValid {
+			chain, err = client.FetchCert(ctx, o.CertURL, true)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("issue certificate: %w", err)
 	}
