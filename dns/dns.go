@@ -32,17 +32,17 @@ type lookupFunc func(name string) ([4]byte, error)
 // Serve listens on listenAddr (UDP) and answers queries for names directly
 // under dnsSuffix by resolving them under localSuffix. It only returns on error.
 func Serve(listenAddr, dnsSuffix, localSuffix string) error {
-	conn, err := net.ListenPacket("udp4", listenAddr)
+	conn, err := listen(listenAddr)
 	if err != nil {
 		return fmt.Errorf("failed to start DNS server: %w", err)
 	}
-	defer conn.Close()
+	defer conn.close()
 
 	slog.Info(fmt.Sprintf("Answering DNS for *.%s on %s", dnsSuffix, listenAddr))
 
 	buf := make([]byte, maxPacketSize)
 	for {
-		n, src, err := conn.ReadFrom(buf)
+		n, client, local, err := conn.read(buf)
 		if err != nil {
 			return fmt.Errorf("failed to read DNS query: %w", err)
 		}
@@ -52,7 +52,7 @@ func Serve(listenAddr, dnsSuffix, localSuffix string) error {
 			if err != nil {
 				return // not a DNS query, nothing to answer
 			}
-			if _, err := conn.WriteTo(resp, src); err != nil {
+			if err := conn.write(resp, client, local); err != nil {
 				slog.Error("Failed to send DNS response", slog.String("error", err.Error()))
 			}
 		}()

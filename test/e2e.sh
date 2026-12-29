@@ -28,7 +28,8 @@ check() {
 
 mdns4() { timeout 8 avahi-resolve -4 -n "$1" | awk '{print $2}'; }
 mdns6() { timeout 8 avahi-resolve -6 -n "$1" | awk '{print $2}'; }
-dns() { dig +short +time=3 +tries=1 "@$IPV4" "$1" "$2"; }
+# dns NAME TYPE [SERVER [PORT]]
+dns() { dig +short +time=3 +tries=1 -p "${4:-53}" "@${3:-$IPV4}" "$1" "$2"; }
 dns_status() { dig +time=3 +tries=1 "@$IPV4" "$1" A | sed -n 's/.*status: \([A-Z]*\).*/\1/p'; }
 # The backend prints the headers it got. get NAME ADDRESS HEADER
 get() { curl -s -m 5 --resolve "$1:80:$2" "http://$1/" | tr -d '\r' | sed -n "s/^$3: //p"; }
@@ -94,5 +95,15 @@ start_proxy -listenAddr=0.0.0.0:80
 sudo systemctl restart avahi-daemon # drop its cache
 check "IPv4 address" "$IPV4" mdns4 one.local
 check "IPv6 address is not published" "" mdns6 one.local
+
+echo "=== DNS on all addresses"
+# Not on port 53, as systemd-resolved may be using it. The second IPv6 address
+# makes sure that answers come from the address which was asked.
+sudo ip -6 addr add fd00::7/64 dev "$IFACE" nodad
+start_proxy -dnsSuffix=home.example.com -dnsListenAddr=:5300
+check "over IPv4" "$IPV4" dns one.home.example.com A "$IPV4" 5300
+check "over IPv4 loopback" "$IPV4" dns one.home.example.com A 127.0.0.1 5300
+check "over IPv6" "$IPV4" dns one.home.example.com A fd00::6 5300
+check "over the second IPv6 address" "$IPV4" dns one.home.example.com A fd00::7 5300
 
 exit "$FAILED"
