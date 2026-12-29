@@ -25,7 +25,7 @@ func main() {
 
 	if config.DNSSuffix != "" {
 		go func() {
-			err := dns.Serve(config.DNSListenAddr, config.DNSSuffix, config.LocalSuffix)
+			err := dns.Serve(config.DNSListenAddrs, config.DNSSuffix, config.LocalSuffix)
 			slog.Error(err.Error())
 			os.Exit(1)
 		}()
