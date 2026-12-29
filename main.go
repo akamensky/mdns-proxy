@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"mdns-proxy/cert"
 	"mdns-proxy/config"
 	"mdns-proxy/dns"
 	"mdns-proxy/docker"
@@ -29,6 +30,13 @@ func main() {
 			slog.Error(err.Error())
 			os.Exit(1)
 		}()
+	}
+
+	if config.CloudflareToken != "" && config.DNSSuffix != "" {
+		manager := cert.New(config.DNSSuffix, config.DataDir, config.ACMEDirectory, config.CloudflareToken)
+		go manager.Run(func() {
+			go proxy.ServeTLS(config.TLSListenAddr, manager.GetCertificate)
+		})
 	}
 
 	do()

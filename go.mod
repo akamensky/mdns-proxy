@@ -4,6 +4,7 @@ go 1.23
 
 require (
 	github.com/docker/docker v27.4.1+incompatible
+	golang.org/x/crypto v0.31.0
 	golang.org/x/net v0.33.0
 )
 

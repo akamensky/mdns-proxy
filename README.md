@@ -79,6 +79,24 @@ mDNS does not leave the local network. With `-dnsSuffix` set, the service also r
 - Addresses which cannot be used are logged and tried again every 5 seconds. It only fails to start if none can be used
 - Queries are accepted over IPv4 and IPv6 (UDP only). A, AAAA and ANY queries return the matching addresses
 
+### HTTPS
+
+With `-dnsSuffix` and a Cloudflare API token for that domain, the service gets a wildcard certificate (`*.home.example.com`) from Let's Encrypt, renews it, and serves HTTPS:
+
+```yaml
+    environment:
+      CLOUDFLARE_API_TOKEN: "..."
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "mdns-proxy:/data"
+```
+
+- The token needs the permissions `Zone:Read` and `DNS:Edit` for the zone. It is used for temporary records which prove control of the domain, nothing has to be reachable from the internet
+- Keep `/data` in a volume. Let's Encrypt limits how many certificates it issues, so do not get a new one with every new container
+- `http://servicename.home.example.com` redirects to HTTPS. Names under `.local` stay on HTTP, as there are no certificates for them
+- Setting the token means that you agree to the terms of Let's Encrypt. Use `-acmeDirectory` for another certificate authority
+- Other options: `-tlsListenAddr` (default `:443`) and `-dataDir` (default `/data`)
+
 ## License
 
 See LICENSE file.

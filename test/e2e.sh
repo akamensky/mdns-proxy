@@ -10,11 +10,12 @@ IPV4="$(ip -4 -o addr show dev "$IFACE" | awk '{sub("/.*", "", $4); print $4; ex
 FAILED=0
 
 # check DESCRIPTION EXPECTED COMMAND...
-# Passes once the command prints exactly EXPECTED, retrying for up to 15 seconds
+# Passes once the command prints exactly EXPECTED, retrying for up to TRIES seconds
+TRIES=15
 check() {
   local description="$1" expected="$2" actual=""
   shift 2
-  for _ in $(seq 15); do
+  for _ in $(seq "$TRIES"); do
     actual="$("$@" 2>/dev/null || true)"
     if [ "$actual" = "$expected" ]; then
       echo "PASS: $description"
@@ -42,9 +43,11 @@ listens() { sudo ss -lunH "sport = :53" | awk '{print $4}' | grep -qxF "$1:53" &
 proxy_state() { docker inspect -f "{{.State.Status}} {{.State.ExitCode}}" mdns-proxy; }
 logged() { docker logs mdns-proxy 2>&1 | grep -c "$1"; }
 
+DOCKER_ARGS=()
 start_proxy() {
   docker rm -f mdns-proxy >/dev/null 2>&1 || true
-  docker run -d --name mdns-proxy --network host -v /var/run/docker.sock:/var/run/docker.sock:ro "$IMAGE" "$@" >/dev/null
+  docker run -d --name mdns-proxy --network host -v /var/run/docker.sock:/var/run/docker.sock:ro \
+    "${DOCKER_ARGS[@]}" "$IMAGE" "$@" >/dev/null
 }
 start_app() {
   docker run -d --name "$1" -p "127.0.0.1:$2:80" --label mdns-proxy.enable=true --label "mdns-proxy.name=$1" \
@@ -140,5 +143,54 @@ check "keeps running" "running 0" proxy_state
 echo "=== DNS without any usable address"
 start_proxy -dnsSuffix=home.example.com -dnsListenAddr=127.0.0.53:53
 check "fails to start" "exited 1" proxy_state
+
+echo "=== HTTPS"
+# Pebble is a certificate authority for tests by Let's Encrypt. It looks up DNS
+# records in challtestsrv, where the stand-in for the Cloudflare API puts them.
+WORK="$(mktemp -d)"
+docker run -d --name challtestsrv --network host ghcr.io/letsencrypt/pebble-challtestsrv:latest \
+  -defaultIPv6 "" -dnsserver 127.0.0.1:8053 -http01 "" -https01 "" -tlsalpn01 "" -doh "" >/dev/null
+docker run -d --name pebble --network host -e PEBBLE_VA_NOSLEEP=1 ghcr.io/letsencrypt/pebble:latest \
+  -config test/config/pebble-config.json -strict -dnsserver 127.0.0.1:8053 >/dev/null
+curl -sSf -o "$WORK/pebble.pem" https://raw.githubusercontent.com/letsencrypt/pebble/main/test/certs/pebble.minica.pem
+python3 "$(dirname "$0")/cloudflare.py" >"$WORK/cloudflare.log" 2>&1 &
+trap 'echo "--- mdns-proxy log"; docker logs mdns-proxy 2>&1 | tail -50; cat "$WORK/cloudflare.log"; kill %1' EXIT
+
+root_certificate() { curl -skf -m 5 https://127.0.0.1:15000/roots/0 | tee "$WORK/root.pem" | head -1; }
+https() { curl -s -m 5 --cacert "$WORK/root.pem" --resolve "$1:443:$2" "https://$1/"; }
+https_header() { https "$1" "$2" | tr -d '\r' | sed -n "s/^$3: //p"; }
+redirect() { curl -s -m 5 -o /dev/null -w '%{http_code} %{redirect_url}' --resolve "$1:80:$IPV4" "http://$1$2"; }
+certificate() { echo | openssl s_client -connect "$IPV4:443" -servername one.home.example.com 2>/dev/null | openssl x509 -noout "$@"; }
+certificate_names() { certificate -ext subjectAltName | tail -1 | tr -d ' '; }
+records() { curl -s http://127.0.0.1:8060/count; }
+
+TLS_ARGS=(-dnsSuffix=home.example.com -acmeDirectory=https://localhost:14000/dir)
+check "certificate authority is ready" "-----BEGIN CERTIFICATE-----" root_certificate
+DOCKER_ARGS=(-e CLOUDFLARE_API_TOKEN=secret -e CLOUDFLARE_API_URL=http://127.0.0.1:8060/client/v4
+  -e SSL_CERT_FILE=/pebble.pem -v "$WORK/pebble.pem:/pebble.pem:ro" -v mdns-proxy-data:/data)
+start_proxy "${TLS_ARGS[@]}"
+check "HTTP works while there is no certificate" "200 " redirect one.home.example.com /
+TRIES=90 check "trusted certificate" "https" https_header one.home.example.com "$IPV4" X-Forwarded-Proto
+check "over IPv6" "fd00::6" https_header one.home.example.com "[fd00::6]" X-Real-Ip
+check "wildcard certificate" "DNS:*.home.example.com" certificate_names
+check "temporary records were created" "1 0" records
+check "HTTP redirects to HTTPS" "307 https://one.home.example.com/a?b=c" redirect one.home.example.com "/a?b=c"
+check "names under .local do not redirect" "200 " redirect one.local /
+check "unknown names do not redirect" "404 " redirect nope.home.example.com /
+check "files are private" "600" docker exec mdns-proxy stat -c %a /data/home.example.com.pem
+
+SERIAL="$(certificate -serial)"
+start_proxy "${TLS_ARGS[@]}"
+check "new container keeps the certificate" "$SERIAL" certificate -serial
+check "no new certificate was requested" "1 0" records
+
+docker rm -f mdns-proxy >/dev/null
+sudo python3 -m http.server 443 >/dev/null 2>&1 &
+sleep 2
+start_proxy "${TLS_ARGS[@]}"
+sleep 5
+check "HTTP works while port 443 is in use" "200 " redirect one.home.example.com /
+sudo pkill -f "http.server 443"
+check "HTTPS starts once port 443 is free" "$SERIAL" certificate -serial
 
 exit "$FAILED"
